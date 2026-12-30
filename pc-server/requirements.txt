@@ -1,0 +1,1 @@
+# Windows keyboard and mouse automation will be added in the next phase.
