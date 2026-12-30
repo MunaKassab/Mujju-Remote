@@ -2,38 +2,176 @@ package com.mujju.remote;
 
 import android.app.Activity;
 import android.os.Bundle;
+import android.widget.Button;
+import android.widget.EditText;
 import android.widget.TextView;
-import android.widget.LinearLayout;
-import android.graphics.Color;
-import android.view.Gravity;
+import android.widget.Toast;
+
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.io.PrintWriter;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 
 public class MainActivity extends Activity {
+
+    private EditText ipAddress;
+    private TextView statusText;
+    private Button connectButton;
+    private Button testButton;
+    private Button disconnectButton;
+
+    private volatile Socket socket;
+    private volatile PrintWriter writer;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_main);
 
-        LinearLayout layout = new LinearLayout(this);
-        layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setGravity(Gravity.CENTER);
-        layout.setPadding(30, 30, 30, 30);
-        layout.setBackgroundColor(Color.rgb(10, 15, 25));
+        ipAddress = findViewById(R.id.ipAddress);
+        statusText = findViewById(R.id.statusText);
+        connectButton = findViewById(R.id.connectButton);
+        testButton = findViewById(R.id.testButton);
+        disconnectButton = findViewById(R.id.disconnectButton);
 
-        TextView title = new TextView(this);
-        title.setText("MUJJU REMOTE");
-        title.setTextSize(30);
-        title.setTextColor(Color.rgb(0, 212, 255));
-        title.setGravity(Gravity.CENTER);
+        connectButton.setOnClickListener(v -> connectToPC());
 
-        TextView subtitle = new TextView(this);
-        subtitle.setText("Wireless PC Controller");
-        subtitle.setTextSize(17);
-        subtitle.setTextColor(Color.WHITE);
-        subtitle.setGravity(Gravity.CENTER);
+        testButton.setOnClickListener(v -> sendTestCommand());
 
-        layout.addView(title);
-        layout.addView(subtitle);
+        disconnectButton.setOnClickListener(v -> disconnect());
+    }
 
-        setContentView(layout);
+    private void connectToPC() {
+        String ip = ipAddress.getText().toString().trim();
+
+        if (ip.isEmpty()) {
+            Toast.makeText(this, "Enter PC IP address", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        connectButton.setEnabled(false);
+        statusText.setText("Status: Connecting...");
+        statusText.setTextColor(0xFFFFC107);
+
+        new Thread(() -> {
+            try {
+                Socket newSocket = new Socket();
+                newSocket.connect(new InetSocketAddress(ip, 8765), 5000);
+
+                PrintWriter newWriter = new PrintWriter(
+                    new BufferedWriter(
+                        new OutputStreamWriter(
+                            newSocket.getOutputStream(),
+                            StandardCharsets.UTF_8
+                        )
+                    ),
+                    true
+                );
+
+                BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(
+                        newSocket.getInputStream(),
+                        StandardCharsets.UTF_8
+                    )
+                );
+
+                String response = reader.readLine();
+
+                if (response == null || !response.contains("\"connected\"")) {
+                    newSocket.close();
+                    throw new Exception("Server rejected connection");
+                }
+
+                socket = newSocket;
+                writer = newWriter;
+
+                runOnUiThread(() -> {
+                    statusText.setText("Status: Connected to PC");
+                    statusText.setTextColor(0xFF00E676);
+                    testButton.setEnabled(true);
+                    disconnectButton.setEnabled(true);
+                    connectButton.setEnabled(false);
+                });
+
+                while (!newSocket.isClosed()) {
+                    String message = reader.readLine();
+
+                    if (message == null) break;
+
+                    runOnUiThread(() ->
+                        statusText.setText("PC: " + message)
+                    );
+                }
+
+            } catch (Exception e) {
+                closeConnection();
+
+                runOnUiThread(() -> {
+                    statusText.setText("Status: Connection Failed");
+                    statusText.setTextColor(0xFFFF5252);
+                    connectButton.setEnabled(true);
+                    testButton.setEnabled(false);
+                    disconnectButton.setEnabled(false);
+
+                    Toast.makeText(
+                        this,
+                        e.getMessage(),
+                        Toast.LENGTH_LONG
+                    ).show();
+                });
+            }
+        }).start();
+    }
+
+    private void sendTestCommand() {
+        PrintWriter currentWriter = writer;
+
+        if (currentWriter == null) return;
+
+        new Thread(() -> {
+            try {
+                currentWriter.println(
+                    "{\"type\":\"test\",\"message\":\"Hello from Android\"}"
+                );
+            } catch (Exception e) {
+                runOnUiThread(() ->
+                    Toast.makeText(
+                        this,
+                        "Command sending failed",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                );
+            }
+        }).start();
+    }
+
+    private void disconnect() {
+        closeConnection();
+
+        statusText.setText("Status: Disconnected");
+        statusText.setTextColor(0xFFFF5252);
+
+        connectButton.setEnabled(true);
+        testButton.setEnabled(false);
+        disconnectButton.setEnabled(false);
+    }
+
+    private void closeConnection() {
+        try {
+            if (socket != null) socket.close();
+        } catch (Exception ignored) {}
+
+        socket = null;
+        writer = null;
+    }
+
+    @Override
+    protected void onDestroy() {
+        closeConnection();
+        super.onDestroy();
     }
 }
